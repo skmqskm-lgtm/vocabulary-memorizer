@@ -103,7 +103,20 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const fmt=ms=>{const s=Math.round(ms/1000);return s>=60?Math.floor(s/60)+'분 '+s%60+'초':s+'초'};
-let MODE='ek',tmr=null,D=null,T=null;
+let MODE='ek',tmr=null,D=null,T=null,OCRJA=false;
+const JA=/[\u3040-\u30ff\u3400-\u9fff々]/;
+function sessions(){try{return JSON.parse(localStorage.getItem('vs')||'{}')||{}}catch(e){return{}}}
+function setSession(id,v){const s=sessions();if(v)s[id]=v;else delete s[id];try{localStorage.setItem('vs',JSON.stringify(s))}catch(e){}}
+function keep(){const k=a=>a.map(x=>x.k),i=T.i+1;
+  setSession(T.l.id,i<T.items.length?{mode:T.rev?'ke':'ek',bm:T.bm,keys:k(T.items),i,wrong:k(T.wrong),ok:k(T.ok),gain:T.gain,el:Date.now()-T.t0}:null)}
+function restore(l){const s=sessions()[l.id];if(!s)return null;
+  const m=new Map(groups(l).map(g=>[g.k,g])),get=a=>a.map(k=>m.get(k)).filter(Boolean);
+  const items=get(s.keys),i=get(s.keys.slice(0,s.i)).length;
+  return i<items.length?{...s,items,i,wrong:get(s.wrong),ok:get(s.ok)}:null}
+function resume(l){const s=restore(l);if(!s)return startView(l);MODE=s.mode;
+  T={l,items:s.items,i:s.i,wrong:s.wrong,ok:s.ok,gain:s.gain,rev:s.mode==='ke',bm:s.bm,t0:Date.now()-s.el,lock:false};
+  startTimer();quiz()}
+function startTimer(){clearInterval(tmr);tmr=setInterval(()=>{const e=$('#tm');if(e)e.textContent=((Date.now()-T.t0)/1000).toFixed(1)+'s'},100)}
 
 function parse(text){
   const out=[];
@@ -111,6 +124,7 @@ function parse(text){
     l=l.trim();if(!l)return;
     let p=l.split(/\t+|\s+[-–|:]\s+|\s{2,}/).map(x=>x.trim()).filter(Boolean);
     if(p.length<2){const m=l.match(/^([A-Za-z][A-Za-z\s'.\/()~-]*?)\s+([가-힣(~].*)$/);if(m)p=[m[1],m[2]]}
+    if(p.length<2){const m=l.match(/^(.*?[\u3040-\u30ff\u3400-\u9fff々][^가-힣]*?)\s+([(~]?[가-힣].*)$/);if(m)p=[m[1],m[2]]}
     if(p.length>=2)out.push({w:p[0],m:p[1]});
   });
   return out;
@@ -133,13 +147,6 @@ function home(){
   ${EDIT?`<div class="card"><b>새 폴더${cur?' (이 폴더 안에 만들어져요)':''}</b><div class="row" style="margin-top:8px"><input id="nf" placeholder="폴더 이름" style="flex:1"><button class="p" data-a="fadd">추가</button></div></div>`:''}
   <div class="row"><button class="p" data-a="new">새 단어장</button><button data-a="backup">내보내기 · 가져오기</button></div>`;
 }
-function homeOld(){
-  A.innerHTML=`<h1>단어 시험</h1>${warn?`<p class="sub">${warn}</p>`:''}${cloud?'<p class="sub">☁ 계정에 자동 저장 중</p>':''}
-  ${lists.length?lists.map(l=>`<div class="card"><b>${esc(l.name)}</b><div class="sub">${l.words.length}개${groups(l).some(g=>g.b)?` · ★ ${groups(l).filter(g=>g.b).length}`:''}</div>
-  ${barHtml(l)}<div class="row" style="margin-top:10px"><button class="p" data-a="start" data-id="${l.id}">시험 보기</button><button data-a="edit" data-id="${l.id}">수정 · 단어 추가</button></div></div>`).join(''):`<div class="card sub">아직 단어장이 없어요. 새로 만들어 보세요.</div>`}
-  <div class="row"><button class="p" data-a="new">새 단어장</button><button data-a="backup">내보내기 · 가져오기</button></div>`;
-}
-
 function editor(){
   const d=D;
   A.innerHTML=`<div class="top"><button data-a="home" aria-label="닫기">✕</button><span>${d.id?'단어장 수정':'새 단어장'}</span><span style="width:40px"></span></div>
@@ -147,6 +154,7 @@ function editor(){
   <div class="card"><b>사진에서 추출</b>
   <p class="sub">“단어 | 뜻” 표 스크린샷을 올리면 글자를 읽어 아래 표에 추가해요. 여러 장 선택할 수 있고, 처음에는 인식 데이터를 받느라 조금 걸려요. 읽은 뒤 틀린 곳은 직접 고쳐 주세요.</p>
   <input type="file" id="img" accept="image/*" multiple style="display:none">
+  <label class="row" style="margin-bottom:8px"><input type="checkbox" id="ocrja"${OCRJA?' checked':''}><span>일본어 단어 사진</span></label>
   <div class="row"><button class="p" data-a="ocrpick">사진 선택</button><span class="sub" id="ocrmsg"></span></div></div>
   <div class="card"><b>단어 붙여넣기</b>
   <p class="sub">한 줄에 “단어 - 뜻” 또는 표에서 복사한 그대로 붙여넣으세요. </p>
@@ -162,9 +170,11 @@ function sync(){const n=$('#nm');if(n&&D)D.name=n.value}
 function startView(l){
   const n=groups(l).length,distinct=new Set(l.words.map(x=>x.m)).size;
   if(distinct<6){A.innerHTML=`<div class="top"><button data-a="home">✕</button><span></span><span></span></div><div class="card">보기 6개를 만들려면 서로 다른 뜻이 6개 이상 필요해요. (지금 ${distinct}개)</div>`;return}
+  const rs=restore(l);
   const c=[10,20,30,50].filter(x=>x<n);const bc=groups(l).filter(g=>g.b).length;
   const bmc=bc?`<div class="card"><b>★ 북마크만 시험</b><div class="sub">북마크한 ${bc}개를 풀어요. 결과 화면에서 맞힌 단어를 북마크에서 뺄 수 있어요.</div><div class="row" style="margin-top:10px"><button class="p" data-a="gobm" data-id="${l.id}">북마크 ${bc}개 시험</button></div></div>`:`<div class="card sub">★ 북마크한 단어가 없어요. 수정 화면이나 시험 결과에서 추가할 수 있어요.</div>`;
   A.innerHTML=`<div class="top"><button data-a="home">✕</button><span>${esc(l.name)}</span><span style="width:40px"></span></div>
+  ${rs?`<div class="card"><b>풀던 시험이 있어요</b><div class="sub">${rs.items.length}문제 중 ${rs.i}개 풀었어요 · ${rs.mode==='ke'?'뜻 → 영어':'영어 → 뜻'}${rs.bm?' · 북마크':''}</div><div class="row" style="margin-top:10px"><button class="p" data-a="resume" data-id="${l.id}">이어서 풀기</button></div></div>`:''}
   <div class="card"><b>시험 방식</b><div class="row" style="margin-top:10px"><button data-a="mode" data-v="ek" data-id="${l.id}" class="${MODE==='ek'?'p':''}">영어 → 뜻</button><button data-a="mode" data-v="ke" data-id="${l.id}" class="${MODE==='ke'?'p':''}">뜻 → 영어</button></div></div>
   <div class="card"><b>몇 문제 풀까요?</b><div class="row" style="margin-top:10px"><button class="p" data-a="go" data-id="${l.id}" data-n="${n}">전체 ${n}</button>${c.map(x=>`<button data-a="go" data-id="${l.id}" data-n="${x}">${x}문제</button>`).join('')}</div></div>${bmc}`;
 }
@@ -176,7 +186,7 @@ function barHtml(l){const s=pct(l),fill=s.d>0?s.d/s.N:(s.L>0?1:0),c=['#0a7cff','
 function groups(l){const g=new Map();l.words.forEach(x=>{const k=x.w.trim().toLowerCase();if(!g.has(k))g.set(k,{w:x.w,k,ms:[],b:false});const o=g.get(k);if(x.b)o.b=true;if(!o.ms.includes(x.m))o.ms.push(x.m)});return [...g.values()]}
 function begin(l,items,bm){
   T={l,items:shuffle(items.slice()),i:0,wrong:[],ok:[],gain:0,rev:MODE==='ke',bm:!!bm,t0:Date.now(),lock:false};
-  clearInterval(tmr);tmr=setInterval(()=>{const e=$('#tm');if(e)e.textContent=((Date.now()-T.t0)/1000).toFixed(1)+'s'},100);
+  startTimer();
   quiz();
 }
 
@@ -201,7 +211,8 @@ function pick(i){
   T.lock=true;
   const right=T.sel.every(x=>ans.includes(T.cur[x]));
   bs.forEach((b,x)=>{b.classList.remove('sel');if(ans.includes(T.cur[x]))b.classList.add('ok')});
-  if(!right){T.sel.forEach(x=>{if(!ans.includes(T.cur[x]))bs[x].classList.add('no')});T.wrong.push(it)}else{T.ok.push(it);T.gain+=award(T.l,it.k);T.dirty=true}
+  if(!right){T.sel.forEach(x=>{if(!ans.includes(T.cur[x]))bs[x].classList.add('no')});T.wrong.push(it)}else{T.ok.push(it);T.gain+=award(T.l,it.k);save()}
+  keep();
   const next=()=>{T.i++;T.i>=T.items.length?result():quiz()};
   if(right)setTimeout(next,600);
   else{$('#nx').innerHTML='<button class="p" data-a="next">다음</button>';T.next=next}
@@ -230,6 +241,7 @@ A.addEventListener('input',e=>{
 });
 
 A.addEventListener('change',e=>{const t=e.target;
+  if(t.id==='ocrja'){OCRJA=t.checked;return}
   if(t.id==='img'){if(t.files.length)runOcr([...t.files]);t.value='';return}
   if(t.dataset.a==='xsel'){const ty=t.dataset.id[0],id=t.dataset.id.slice(2),on=t.checked,set=k=>on?EXSEL.add(k):EXSEL.delete(k);
     if(ty==='f'){const ids=descIds(id);ids.forEach(i=>set('f:'+i));lists.forEach(l=>{if(ids.has(lfid(l)))set('l:'+l.id)})}else set('l:'+id);
@@ -258,6 +270,7 @@ A.addEventListener('click',e=>{
   }
   else if(a==='rm'){if(!D.cf){sync();D.cf=true;editor();return}lists=lists.filter(l=>l.id!==D.id);save();home()}
   else if(a==='start')startView(find());
+  else if(a==='resume')resume(find());
   else if(a==='go'){const l=find();begin(l,shuffle(groups(l)).slice(0,+b.dataset.n))}
   else if(a==='pick')pick(+b.dataset.i);
   else if(a==='next')T.next();
@@ -286,12 +299,12 @@ A.addEventListener('click',e=>{
   else if(a==='ldelno'){LD=null;home()}
 });
 function ocrRows(ws){
-  ws=ws.map(w=>({t:(w.text||'').trim(),x0:w.bbox.x0,x1:w.bbox.x1,y:(w.bbox.y0+w.bbox.y1)/2,h:w.bbox.y1-w.bbox.y0})).filter(w=>w.t&&/[A-Za-z가-힣0-9(~]/.test(w.t));
+  ws=ws.map(w=>({t:(w.text||'').trim(),x0:w.bbox.x0,x1:w.bbox.x1,y:(w.bbox.y0+w.bbox.y1)/2,h:w.bbox.y1-w.bbox.y0})).filter(w=>w.t&&(/[A-Za-z가-힣0-9(~]/.test(w.t)||JA.test(w.t)));
   const hg=ws.filter(w=>/[가-힣]/.test(w.t));
   if(!hg.length)return [];
   const xs=hg.map(w=>w.x0).sort((a,b)=>a-b),split=xs[Math.floor(xs.length*0.1)]-4;
   const hs=ws.map(w=>w.h).sort((a,b)=>a-b),mh=hs[Math.floor(hs.length/2)]||20;
-  const left=ws.filter(w=>w.x0<split&&/[A-Za-z]/.test(w.t)).sort((a,b)=>a.y-b.y||a.x0-b.x0);
+  const left=ws.filter(w=>w.x0<split&&(/[A-Za-z]/.test(w.t)||JA.test(w.t))).sort((a,b)=>a.y-b.y||a.x0-b.x0);
   const rows=[];
   left.forEach(w=>{const r=rows[rows.length-1];if(r&&Math.abs(w.y-r.y)<mh*0.7){r.ws.push(w);r.y=(r.y*(r.ws.length-1)+w.y)/r.ws.length}else rows.push({y:w.y,ws:[w],rt:[]})});
   ws.filter(w=>w.x0>=split).forEach(w=>{let k=-1;rows.forEach((r,i)=>{if(r.y<=w.y+mh*0.6)k=i});if(k>=0)rows[k].rt.push(w)});
@@ -321,13 +334,13 @@ function ocrRows(ws){
     const p=o[o.length-1];
     if(p&&prevOne&&/^[가-힣]/.test(w.t)){p.t+=w.t;p.x1=w.x1}else o.push({...w});
     prevOne=/^[가-힣]$/.test(w.t)&&!SOLO.has(w.t)});return o};
-  const jnE=a=>a.reduce((s,w,i)=>i?s+((FW.has(a[i-1].t.toLowerCase())||FW.has(w.t.toLowerCase()))?' ':'')+w.t:w.t,'');
+  const jnE=a=>a.reduce((s,w,i)=>i?s+(!JA.test(w.t)&&(FW.has(a[i-1].t.toLowerCase())||FW.has(w.t.toLowerCase()))?' ':'')+w.t:w.t,'');
   const jn=a=>glue(a).reduce((s,w,i)=>s+(i&&w.x0-a[i-1].x1>th?' ':'')+w.t,'');
   return built.map(b=>{
-    const word=jnE(b.wt).replace(/[^A-Za-z\s'.\/()~-]/g,'').replace(/\s+/g,' ').trim();
+    const word=jnE(b.wt).replace(/[^A-Za-z\u3040-\u30ff\u3400-\u9fff々\s'.\/()~-]/g,'').replace(/\s+/g,' ').trim();
     let m='';b.lines.forEach(l=>{const s=jn(l.ws);m+=(m.endsWith(',')?' ':'')+s});
     return {w:word,m:gs(m.replace(/[|_]/g,'').replace(/\s+/g,' ').trim())};
-  }).filter(r=>r.w.length>1);
+  }).filter(r=>r.w.length>1||JA.test(r.w));
 }
 
 function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
@@ -339,7 +352,7 @@ async function runOcr(files){
   try{
     msg('엔진 불러오는 중…');
     try{await loadTess()}catch(e){msg('OCR 엔진을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');return}
-    worker=await Tesseract.createWorker('kor+eng',1,{logger:m=>{
+    worker=await Tesseract.createWorker(OCRJA?'jpn+kor':'kor+eng',1,{logger:m=>{
       if(m.status==='recognizing text')msg(cur+'/'+files.length+'장 읽는 중 '+Math.round(m.progress*100)+'%');
       else if(/load|init/.test(m.status||''))msg('인식 데이터 받는 중… (처음 한 번만)')}});
     const found=[];
