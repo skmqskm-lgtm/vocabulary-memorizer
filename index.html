@@ -202,6 +202,7 @@ function quiz(){
   <div id="nx" class="row" style="margin-top:14px;justify-content:center"></div>`;
 }
 
+function bmOn(it){return T.l.words.some(x=>x.w.trim().toLowerCase()===it.k&&x.b)}
 function pick(i){
   if(T.lock)return;
   const it=T.items[T.i],ans=T.rev?[it.w]:it.ms,k=ans.length,bs=[...document.querySelectorAll('.opts button')];
@@ -214,8 +215,8 @@ function pick(i){
   if(!right){T.sel.forEach(x=>{if(!ans.includes(T.cur[x]))bs[x].classList.add('no')});T.wrong.push(it)}else{T.ok.push(it);T.gain+=award(T.l,it.k);save()}
   keep();
   const next=()=>{T.i++;T.i>=T.items.length?result():quiz()};
-  if(right)setTimeout(next,600);
-  else{$('#nx').innerHTML='<button class="p" data-a="next">다음</button>';T.next=next}
+  T.next=next;
+  $('#nx').innerHTML='<button class="p" data-a="next">다음</button>'+(right?`<button data-a="bmq">${bmOn(it)?'★ 북마크 해제':'☆ 이 단어 북마크에 추가'}</button>`:'')
 }
 
 function result(){
@@ -270,6 +271,7 @@ A.addEventListener('click',e=>{
   }
   else if(a==='rm'){if(!D.cf){sync();D.cf=true;editor();return}lists=lists.filter(l=>l.id!==D.id);save();home()}
   else if(a==='start')startView(find());
+  else if(a==='bmq'){const it=T.items[T.i],on=!bmOn(it);T.l.words.forEach(x=>{if(x.w.trim().toLowerCase()===it.k)x.b=on});it.b=on;save();b.textContent=on?'★ 북마크에 추가됨':'☆ 북마크에서 뺌'}
   else if(a==='resume')resume(find());
   else if(a==='gorem'){const l=find(),dn=new Set(l.done||[]);begin(l,groups(l).filter(g=>!dn.has(g.k)))}
   else if(a==='go'){const l=find();begin(l,shuffle(groups(l)).slice(0,+b.dataset.n))}
